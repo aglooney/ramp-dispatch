@@ -191,7 +191,7 @@ if plot_feasible_region and settings['case'] == 'rts' and settings['look_ahead_m
     region_labels = ['10-minute MISO product', 'Proposed product', 'Causal robust LAED']
     markers = ['s', 'o', '^']
     fig, ax = plt.subplots(figsize=(6.5, 3.6))
-    fig.subplots_adjust(left=.12, right=.97, bottom=.18, top=.74)
+    fig.subplots_adjust(left=.12, right=.97, bottom=.18, top=.80)
     lines, symbols = [], []
     for j in range(3):
         polygon = np.vstack([polygons[j], polygons[j][0]])
@@ -207,10 +207,10 @@ if plot_feasible_region and settings['case'] == 'rts' and settings['look_ahead_m
     ax.grid(color='#E5E8EA', linewidth=.65)
     ax.set_axisbelow(True)
     fig.legend(handles=lines, loc='upper center', bbox_to_anchor=(.53, .99), ncol=3,
-               frameon=False, fontsize=8.5, title='Feasible boundaries', title_fontsize=8.5)
+               frameon=False, fontsize=8.5)
     fig.legend([tuple(symbols)], ['Current dispatch decisions'],
                handler_map={tuple: HandlerTuple(ndivide=None, pad=.7)},
-               loc='upper center', bbox_to_anchor=(.53, .84), frameon=False, fontsize=8.5, handlelength=3.6)
+               loc='upper center', bbox_to_anchor=(.53, .90), frameon=False, fontsize=8.5, handlelength=3.6)
     fig.savefig(plot_folder / 'feasible_region.png', dpi=200)
     fig.savefig(plot_folder / 'feasible_region.pdf')
     plt.close(fig)
