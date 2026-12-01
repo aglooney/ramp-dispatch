@@ -27,8 +27,8 @@ dt = settings['dt_hours']
 start_hour = settings['start_hour']
 end_hour = start_hour + settings['planned_intervals'] * dt
 methods = ['miso', 'proposed', 'laed']
-labels = [f"MISO-style {int(settings['look_ahead_minutes'])}-min product",
-          'Proposed product', 'Adaptive robust LAED']
+labels = [f"MISO {int(settings['look_ahead_minutes'])}-min Product",
+          'Enhanced Product', 'Adaptive Robust LAED']
 colors = ['#0072B2', '#D55E00', '#009E73']
 styles = ['-', '--', ':']
 case_label = {'miso': 'MISO ten-generator case', 'rts': 'RTS-GMLC'}[settings['case']]
