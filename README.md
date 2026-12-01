@@ -5,7 +5,7 @@ Five Python files for the current dispatch experiments:
 - `simulate.py`: settings, system data, rolling simulation, and CSV output.
 - `dispatch.py`: explicit MISO-style, proposed-product, and adaptive robust LAED models.
 - `pricing.py`: energy/product dual prices and generator payments.
-- `plot_results.py`: plots from saved CSVs, without rerunning dispatch.
+- `plot_results.py`: saved-run plots and an optional solved RTS feasible-region plot.
 - `simulate_loc.py`: ex-post LOC and a rolling ten-minute ex-ante LOC estimate.
 
 Edit the settings at the top of `simulate.py`, then run:
@@ -73,6 +73,19 @@ Plots are saved as PNG and PDF in the run's `plots/` folder. `generator_ranking.
 lists the maximum differences for each pair of methods. Rankings use only
 intervals solved by all three methods; incomplete curves stop where dispatch
 stopped. Rerun `simulate.py` once to add `summary.csv` to an older run.
+
+For the RTS feasible-region figure, run the simulator with `case = 'rts'`,
+`look_ahead_minutes = 10`, `ramp_factor = 1.0`, and `uncertainty_percent = 1.0`.
+Then set `run_name = 'rts_10min_ramp1_error1'` in `plot_results.py` and run it.
+The `plot_feasible_region` block reuses the three dispatch functions at 16:55,
+all starting from the proposed-product output at 16:50. It plots an affine slice
+through their three full current dispatches, with actual decisions marked by
+symbols. Other generators follow that plane; this is not a free projection onto
+two units. The boundary search checks every polygon edge to a 2e-7 MW tolerance.
+It needs Gurobi and SciPy, and saves `feasible_region.png`, `.pdf`, and two backing
+CSVs in the run's `plots/` folder. The chosen hour and generators are for this
+specific example; a different case needs three noncollinear dispatches to define
+the slice. Set `plot_feasible_region = False` for saved-CSV plots only.
 
 To calculate LOC, first run `simulate.py` for the desired cases, then edit
 `run_names` at the top of `simulate_loc.py` and run `python simulate_loc.py`.

@@ -1,4 +1,4 @@
-"""Read saved CSVs and make plots. Run: python plot_results.py"""
+"""Plot saved runs and an optional RTS feasible slice. Run: python plot_results.py"""
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -12,12 +12,13 @@ run_name = 'miso_10min_ramp1_error1'
 number_of_generators = 3
 selected_generators = []        # e.g. ['G5', 'G6']; empty means use the ranking
 plot_energy_prices = True
+plot_feasible_region = True     # RTS ten-minute example at 16:55
 folder = Path(__file__).resolve().parent / 'output' / run_name
 plot_folder = folder / 'plots'
 plot_folder.mkdir(parents=True, exist_ok=True)
 
 
-# Read results. This script does not import or rerun the simulator.
+# Read the saved rolling results.
 dispatch = pd.read_csv(folder / 'dispatch.csv')
 summary = pd.read_csv(folder / 'summary.csv').set_index('method')
 settings = summary.iloc[0]
@@ -103,6 +104,111 @@ if plot_energy_prices:
     fig.savefig(plot_folder / 'energy_prices.png', dpi=200)
     fig.savefig(plot_folder / 'energy_prices.pdf')
     plt.close(fig)
+
+
+# RTS feasible slice and actual decisions, all from the same inherited output.
+if plot_feasible_region and settings['case'] == 'rts' and settings['look_ahead_minutes'] == 10:
+    import json
+    import gurobipy as gp
+    from scipy.spatial import ConvexHull
+    from matplotlib.lines import Line2D
+    from matplotlib.legend_handler import HandlerTuple
+    from dispatch import miso_dispatch, proposed_dispatch, laed_dispatch
+
+    hour = 16 + 55 / 60
+    units = ['223_STEAM_3', '216_STEAM_1']
+    inputs = json.loads((folder / 'inputs.json').read_text())
+    data = json.loads((Path(__file__).parent / 'data/rts_case.json').read_text())
+    names = inputs['names']
+    ids = [names.index(unit) for unit in units]
+    k = round((hour - start_hour) / dt)
+    forecast = data['demand'][k:k + 3]
+    error = settings['uncertainty_percent'] / 100 * settings['reference_load_mw'] * np.sqrt([.5, 1])
+    previous = dispatch[(dispatch['method'] == 'proposed') & np.isclose(dispatch['hour'], hour - dt)]
+    previous = previous.set_index('unit').loc[names, 'output_mw'].to_numpy()
+    parameters = [inputs[key] for key in ['p_min', 'p_max', 'ramp_up', 'ramp_down', 'cost_lines']]
+    weights = np.random.default_rng(20261130).uniform(.5, 1.5, len(names))
+
+    # First solve each economic objective, using the simulator's tie-break.
+    models, decisions = [], []
+    for build in [miso_dispatch, proposed_dispatch, laed_dispatch]:
+        model, P, *_ = build(*parameters, previous, forecast, error, dt)
+        model.optimize()
+        assert model.Status == gp.GRB.OPTIMAL
+        lock = model.addConstr(model.getObjective() == model.ObjVal)
+        model.setObjective(gp.quicksum(weights[g] * P[g] for g in range(len(names))))
+        model.optimize()
+        assert model.Status == gp.GRB.OPTIMAL
+        decisions.append(np.array([P[g].X for g in range(len(names))]))
+        model.remove(lock)       # The feasible region must not retain a cost restriction.
+        models.append((model, P))
+
+    # A two-dimensional affine slice through the three complete dispatches.
+    # Other generators follow this plane; future outputs remain free.
+    base = decisions[1]
+    differences = np.column_stack([decisions[0] - base, decisions[2] - base])
+    plane = differences @ np.linalg.inv(differences[ids])
+    polygons, vertex_rows = [], []
+    for method, (model, P) in zip(methods, models):
+        for g in range(len(names)):
+            if g not in ids:
+                model.addConstr(P[g] == base[g] + gp.quicksum(
+                    plane[g, j] * (P[ids[j]] - base[ids[j]]) for j in range(2)))
+
+        # Maximize in four directions, then check each polygon edge for missing points.
+        points = np.empty((0, 2))
+        directions = np.array([[1, 0], [0, 1], [-1, 0], [0, -1]])
+        bounds = np.full(4, -np.inf)
+        while True:
+            candidates = []
+            for direction in directions:
+                model.setObjective(gp.quicksum(direction[j] * P[ids[j]] for j in range(2)), gp.GRB.MAXIMIZE)
+                model.optimize()
+                assert model.Status == gp.GRB.OPTIMAL
+                candidates.append([P[g].X for g in ids])
+            candidates = np.array(candidates)
+            if np.all(np.sum(directions * candidates, axis=1) <= bounds + 2e-7):
+                break
+            points = np.unique(np.round(np.vstack([points, candidates]), 9), axis=0)
+            hull = ConvexHull(points)
+            vertices = points[hull.vertices]
+            directions, bounds = hull.equations[:, :2], -hull.equations[:, 2]
+        polygons.append(vertices)
+        vertex_rows.extend({'method': method, units[0]: x, units[1]: y} for x, y in vertices)
+        model.dispose()
+
+    region_colors = ['#C4651A', '#0072B2', '#76409C']
+    region_styles = ['--', '-', ':']
+    region_labels = ['10-minute MISO product', 'Proposed product', 'Causal robust LAED']
+    markers = ['s', 'o', '^']
+    fig, ax = plt.subplots(figsize=(6.5, 3.6))
+    fig.subplots_adjust(left=.12, right=.97, bottom=.18, top=.74)
+    lines, symbols = [], []
+    for j in range(3):
+        polygon = np.vstack([polygons[j], polygons[j][0]])
+        line, = ax.plot(*polygon.T, color=region_colors[j], linestyle=region_styles[j],
+                        linewidth=3.3 if j == 1 else 1.8, label=region_labels[j])
+        ax.plot(*decisions[j][ids], marker=markers[j], color=region_colors[j],
+                markerfacecolor='white', markeredgewidth=1.6, markersize=7, zorder=5)
+        lines.append(line)
+        symbols.append(Line2D([], [], color=region_colors[j], linestyle='none',
+                              marker=markers[j], markerfacecolor='white', markersize=5.5))
+    ax.set(xlabel=f'{units[0]} current output (MW)', ylabel=f'{units[1]} current output (MW)')
+    ax.margins(.1)
+    ax.grid(color='#E5E8EA', linewidth=.65)
+    ax.set_axisbelow(True)
+    fig.legend(handles=lines, loc='upper center', bbox_to_anchor=(.53, .99), ncol=3,
+               frameon=False, fontsize=8.5, title='Feasible boundaries', title_fontsize=8.5)
+    fig.legend([tuple(symbols)], ['Current dispatch decisions'],
+               handler_map={tuple: HandlerTuple(ndivide=None, pad=.7)},
+               loc='upper center', bbox_to_anchor=(.53, .84), frameon=False, fontsize=8.5, handlelength=3.6)
+    fig.savefig(plot_folder / 'feasible_region.png', dpi=200)
+    fig.savefig(plot_folder / 'feasible_region.pdf')
+    plt.close(fig)
+    pd.DataFrame(vertex_rows).to_csv(plot_folder / 'feasible_region_vertices.csv', index=False)
+    pd.DataFrame(decisions, index=methods, columns=names).rename_axis('method').to_csv(
+        plot_folder / 'feasible_region_dispatch.csv')
+
 
 # LOC results are optional: run simulate_loc.py first to include this figure.
 if (folder / 'loc/loc_summary.csv').exists():

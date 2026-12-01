@@ -2,3 +2,4 @@ numpy>=1.26
 gurobipy>=12,<14
 matplotlib>=3.8
 pandas>=2.1
+scipy>=1.11
