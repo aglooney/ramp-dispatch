@@ -19,8 +19,10 @@ The snapshot uses the existing January 9, 2020 commitment (17 online thermal
 units from 73 available) and source generator limits, ramps, and convex cost
 curves. Net load sums all three areas' load minus wind, PV, rooftop PV, and hydro.
 It includes 72 implemented five-minute points starting at 15:00 and 12 forecast
-tail points. No transmission constraints or load scaling are applied. Its
-uncertainty reference is the mean gross load over those 72 implemented points.
+tail points. No transmission constraints or load scaling are applied. Rolling
+dispatch uses each clearing's ten-minute-ahead net-load forecast as the
+uncertainty reference; the snapshot's legacy gross-load reference is not used
+by the dispatch simulator.
 
 Source paths under that commit:
 - `RTS_Data/SourceData/gen.csv`

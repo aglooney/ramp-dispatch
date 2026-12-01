@@ -32,9 +32,9 @@ if case == 'miso':
     cost_lines = [[[c, 0]] for c in marginal_cost]
 
     profile = np.genfromtxt(folder / 'data/miso_profile.csv', delimiter=',', names=True)
-    load = np.interp(np.arange(288 + H) / 12, profile['x'], profile['y1'])
+    load = np.interp(np.arange(288 + max(H, 2)) / 12, profile['x'], profile['y1'])
     load *= mean_load / load[:288].mean()
-    steps, start_hour, reference_load = 288, 0, mean_load
+    steps, start_hour = 288, 0
 
     # Initial economic dispatch, before applying the rolling ramp constraints
     initial = np.zeros(10)
@@ -54,11 +54,9 @@ if case == 'rts':
     load = np.array(data['demand'])
     initial = np.array(data['initial'])
     steps, start_hour = 72, 15
-    reference_load = data['uncertainty_reference_mw']
 
 ramp_up = ramp_factor * ramp_up
 ramp_down = ramp_factor * ramp_down
-error = uncertainty_percent / 100 * reference_load * np.sqrt(np.arange(1, H + 1) / 2)
 G = range(len(names))
 tie_weights = np.random.default_rng(20261130).uniform(0.5, 1.5, len(names))
 
@@ -71,6 +69,8 @@ for name, dispatch in methods:
     completed = 0
     for t in range(steps):
         forecast = load[t:t + H + 1]
+        # Re-anchor the bounds to this clearing's ten-minute-ahead forecast.
+        error = uncertainty_percent / 100 * load[t + 2] * np.sqrt(np.arange(1, H + 1) / 2)
         model, P, balance, products, quantities = dispatch(
             p_min, p_max, ramp_up, ramp_down, cost_lines, previous, forecast, error, dt)
         model.optimize()
@@ -113,7 +113,7 @@ for name, dispatch in methods:
     summary_rows.append(dict(
         method=name, case=case, look_ahead_minutes=look_ahead_minutes,
         ramp_factor=ramp_factor, uncertainty_percent=uncertainty_percent,
-        reference_load_mw=reference_load, dt_hours=dt, start_hour=start_hour,
+        uncertainty_reference='rolling_10min_net_load_forecast', dt_hours=dt, start_hour=start_hour,
         planned_intervals=steps, completed_intervals=completed, solver_status=status,
         production_cost_on_solved_intervals=sum(row['production_cost'] for row in rows),
         energy_revenue_on_solved_intervals=sum(row['energy_revenue'] for row in rows),
@@ -129,6 +129,16 @@ inputs = dict(names=names, p_min=p_min.tolist(), p_max=p_max.tolist(),
               ramp_up=ramp_up.tolist(), ramp_down=ramp_down.tolist(), initial=initial.tolist(),
               cost_lines=[[[float(s), float(b)] for s, b in lines] for lines in cost_lines])
 (output_folder / 'inputs.json').write_text(json.dumps(inputs, indent=2) + '\n')
+with (output_folder / 'forecasts.csv').open('w', newline='') as f:
+    writer = csv.DictWriter(f, fieldnames=[
+        'hour', 'lead_minutes', 'net_load_forecast_mw', 'uncertainty_half_width_mw'])
+    writer.writeheader()
+    for t in range(steps):
+        for tau in range(H + 1):
+            writer.writerow(dict(
+                hour=start_hour + t / 12, lead_minutes=5 * tau,
+                net_load_forecast_mw=load[t + tau],
+                uncertainty_half_width_mw=uncertainty_percent / 100 * load[t + 2] * np.sqrt(tau / 2)))
 with (output_folder / 'dispatch.csv').open('w', newline='') as f:
     writer = csv.DictWriter(f, fieldnames=[
         'method', 'hour', 'unit', 'output_mw', 'energy_price_per_mwh',

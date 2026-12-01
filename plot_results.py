@@ -127,12 +127,12 @@ if plot_feasible_region and settings['case'] == 'rts' and settings['look_ahead_m
     hour = 16 + 55 / 60
     units = ['223_STEAM_3', '216_STEAM_1']
     inputs = json.loads((folder / 'inputs.json').read_text())
-    data = json.loads((Path(__file__).parent / 'data/rts_case.json').read_text())
     names = inputs['names']
     ids = [names.index(unit) for unit in units]
-    k = round((hour - start_hour) / dt)
-    forecast = data['demand'][k:k + 3]
-    error = settings['uncertainty_percent'] / 100 * settings['reference_load_mw'] * np.sqrt([.5, 1])
+    forecasts = pd.read_csv(folder / 'forecasts.csv')
+    window = forecasts[np.isclose(forecasts['hour'], hour)].sort_values('lead_minutes')
+    forecast = window['net_load_forecast_mw'].to_numpy()
+    error = window['uncertainty_half_width_mw'].to_numpy()[1:]
     previous = dispatch[(dispatch['method'] == 'proposed') & np.isclose(dispatch['hour'], hour - dt)]
     previous = previous.set_index('unit').loc[names, 'output_mw'].to_numpy()
     parameters = [inputs[key] for key in ['p_min', 'p_max', 'ramp_up', 'ramp_down', 'cost_lines']]
@@ -156,6 +156,10 @@ if plot_feasible_region and settings['case'] == 'rts' and settings['look_ahead_m
     # Other generators follow this plane; future outputs remain free.
     base = decisions[1]
     differences = np.column_stack([decisions[0] - base, decisions[2] - base])
+    if np.max(np.abs(differences[:, 0])) < 1e-7:
+        # Coincident product decisions: use a transfer between the two units.
+        differences[:, 0] = 0
+        differences[ids, 0] = [1, -1]
     plane = differences @ np.linalg.inv(differences[ids])
     polygons, vertex_rows = [], []
     for method, (model, P) in zip(methods, models):

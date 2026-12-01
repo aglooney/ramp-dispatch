@@ -21,10 +21,13 @@ ten-generator MISO case over 24 hours with a 10-minute look-ahead. Set `case = '
 for the six-hour RTS-GMLC snapshot with 17 online thermal units. Both use fixed
 commitment and omit transmission. Input provenance is in `data/SOURCES.md`.
 
-`ramp_factor` multiplies both ramp directions. `uncertainty_percent` sets the
-net-load uncertainty half-width at +10 minutes, as a percentage of the reference
-load; widths at other leads scale by `sqrt(tau / 2)`. These are protection bounds,
-not sampled forecast errors. Set it to zero for deterministic forecasts.
+`ramp_factor` multiplies both ramp directions. At every clearing,
+`uncertainty_percent` sets the +10-minute net-load uncertainty half-width as a
+percentage of that clearing's +10-minute net-load forecast. Other leads scale
+by `sqrt(tau / 2)`, so the +5-minute bound is the +10-minute bound divided by
+`sqrt(2)`. The reference changes as the window rolls and remains the +10-minute
+forecast when the dispatch horizon is extended. These are protection bounds,
+not sampled forecast errors. Set the percentage to zero for deterministic forecasts.
 The RTS data include up to 60 minutes of forecast tail, but the robust tree
 grows exponentially; start with 10, 20, or 30 minutes. Larger trees require a
 Gurobi license without the restricted model-size limit.
@@ -51,11 +54,12 @@ Energy payments are `dt * price * output`; product payments are `price * awarded
 The energy dual holds product requirements fixed. Degenerate LP prices need not
 be unique. LAED receives energy-only payments here.
 
-Results go to three CSVs in the run's folder under `output/`:
+Results go to four CSVs in the run's folder under `output/`:
 
 - `dispatch.csv`: output, energy price, payments, costs, and profit per generator and interval.
 - `product_prices.csv`: product prices and requirements per interval.
 - `summary.csv`: run settings, completed intervals, solver status, and totals over solved intervals.
+- `forecasts.csv`: forecast net load and uncertainty half-width at every clearing and lead.
 
 If a clearing does not solve optimally, that method stops and prints the interval
 and solver status. There is no load-shedding variable or fallback dispatch.
@@ -74,6 +78,8 @@ To overlay the two RTS generators on one axis with six legend entries, set
 `selected_generators = ['223_STEAM_3', '216_STEAM_1']`, and
 `combine_generators = True`. This saves `dispatch_combined.png` and `.pdf`.
 Colors distinguish the six lines; line styles distinguish the dispatch methods.
+Set `plot_energy_prices = False` to generate just the two report figures when
+no LOC results are present.
 
 Plots are saved as PNG and PDF in the run's `plots/` folder. `generator_ranking.csv`
 lists the maximum differences for each pair of methods. Rankings use only
@@ -84,14 +90,19 @@ For the RTS feasible-region figure, run the simulator with `case = 'rts'`,
 `look_ahead_minutes = 10`, `ramp_factor = 1.0`, and `uncertainty_percent = 1.0`.
 Then set `run_name = 'rts_10min_ramp1_error1'` in `plot_results.py` and run it.
 The `plot_feasible_region` block reuses the three dispatch functions at 16:55,
-all starting from the proposed-product output at 16:50. It plots an affine slice
+all starting from the proposed-product output at 16:50, with the forecast and
+bounds saved in `forecasts.csv`. It plots an affine slice
 through their three full current dispatches, with actual decisions marked by
-symbols. Other generators follow that plane; this is not a free projection onto
+symbols. When the two product decisions coincide, the second plane direction
+transfers output between the displayed generators while holding the others fixed.
+At the 1% baseline, the MISO and proposed decisions coincide, so their square
+and circle overlap.
+Other generators follow that plane; this is not a free projection onto
 two units. The boundary search checks every polygon edge to a 2e-7 MW tolerance.
 It needs Gurobi and SciPy, and saves `feasible_region.png`, `.pdf`, and two backing
 CSVs in the run's `plots/` folder. The chosen hour and generators are for this
-specific example; a different case needs three noncollinear dispatches to define
-the slice. Set `plot_feasible_region = False` for saved-CSV plots only.
+specific example; a different case may need different generators or slice
+directions. Set `plot_feasible_region = False` for saved-CSV plots only.
 
 To calculate LOC, first run `simulate.py` for the desired cases, then edit
 `run_names` at the top of `simulate_loc.py` and run `python simulate_loc.py`.
