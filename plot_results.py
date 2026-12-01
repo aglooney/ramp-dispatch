@@ -198,10 +198,11 @@ if plot_feasible_region and settings['case'] == 'rts' and settings['look_ahead_m
         line, = ax.plot(*polygon.T, color=region_colors[j], linestyle=region_styles[j],
                         linewidth=3.3 if j == 1 else 1.8, label=region_labels[j])
         ax.plot(*decisions[j][ids], marker=markers[j], color=region_colors[j],
-                markerfacecolor='white', markeredgewidth=1.6, markersize=7, zorder=5)
+                markerfacecolor='white', markeredgewidth=2.4, markersize=12, zorder=5)
         lines.append(line)
         symbols.append(Line2D([], [], color=region_colors[j], linestyle='none',
-                              marker=markers[j], markerfacecolor='white', markersize=5.5))
+                              marker=markers[j], markerfacecolor='white',
+                              markeredgewidth=1.6, markersize=8))
     ax.set(xlabel=f'{units[0]} current output (MW)', ylabel=f'{units[1]} current output (MW)')
     ax.margins(.1)
     ax.grid(color='#E5E8EA', linewidth=.65)
@@ -210,7 +211,7 @@ if plot_feasible_region and settings['case'] == 'rts' and settings['look_ahead_m
                frameon=False, fontsize=8.5)
     fig.legend([tuple(symbols)], ['Current dispatch decisions'],
                handler_map={tuple: HandlerTuple(ndivide=None, pad=.7)},
-               loc='upper center', bbox_to_anchor=(.53, .90), frameon=False, fontsize=8.5, handlelength=3.6)
+               loc='upper center', bbox_to_anchor=(.53, .90), frameon=False, fontsize=8.5, handlelength=4.3)
     fig.savefig(plot_folder / 'feasible_region.png', dpi=200)
     fig.savefig(plot_folder / 'feasible_region.pdf')
     plt.close(fig)
