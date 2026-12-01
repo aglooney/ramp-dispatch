@@ -69,6 +69,12 @@ Set `selected_generators = ['G5', 'G6']` to choose units yourself, or change
 `number_of_generators`. An energy-price comparison is also saved; set
 `plot_energy_prices = False` to skip it.
 
+To overlay the two RTS generators on one axis with six legend entries, set
+`run_name = 'rts_10min_ramp1_error1'`,
+`selected_generators = ['223_STEAM_3', '216_STEAM_1']`, and
+`combine_generators = True`. This saves `dispatch_combined.png` and `.pdf`.
+Colors distinguish the six lines; line styles distinguish the dispatch methods.
+
 Plots are saved as PNG and PDF in the run's `plots/` folder. `generator_ranking.csv`
 lists the maximum differences for each pair of methods. Rankings use only
 intervals solved by all three methods; incomplete curves stop where dispatch

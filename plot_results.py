@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 run_name = 'miso_10min_ramp1_error1'
 number_of_generators = 3
 selected_generators = []        # e.g. ['G5', 'G6']; empty means use the ranking
+combine_generators = False      # True overlays the selected generators on one axis
 plot_energy_prices = True
 plot_feasible_region = True     # RTS ten-minute example at 16:55
 folder = Path(__file__).resolve().parent / 'output' / run_name
@@ -56,29 +57,37 @@ print('Generator ranking: maximum dispatch differences in MW')
 print(ranking.round(3).to_string())
 
 
-# One generator per figure, all three methods, over the full simulation period.
-for unit in generators:
+# Plot separately or overlay the selected generators, always over the full period.
+groups = [generators] if combine_generators else [[unit] for unit in generators]
+for units in groups:
     fig, ax = plt.subplots(figsize=(10, 4.5))
-    for method, label, color, style in zip(methods, labels, colors, styles):
-        rows = dispatch[(dispatch['unit'] == unit) & (dispatch['method'] == method)].sort_values('hour')
-        if rows.empty:
-            continue
-        # Hold each five-minute dispatch through the end of its interval.
-        hours = np.r_[rows['hour'], rows['hour'].iloc[-1] + dt]
-        output = np.r_[rows['output_mw'], rows['output_mw'].iloc[-1]]
-        ax.step(hours, output, where='post', label=label, color=color, linestyle=style, linewidth=1.8)
-    ax.set(title=f'{unit} — {description}', xlabel='Hour of day', ylabel='Dispatch (MW)',
-           xlim=(start_hour, end_hour))
+    for j, (method, label, color, style) in enumerate(zip(methods, labels, colors, styles)):
+        for i, unit in enumerate(units):
+            rows = dispatch[(dispatch['unit'] == unit) & (dispatch['method'] == method)].sort_values('hour')
+            if rows.empty:
+                continue
+            # Hold each five-minute dispatch through the end of its interval.
+            hours = np.r_[rows['hour'], rows['hour'].iloc[-1] + dt]
+            output = np.r_[rows['output_mw'], rows['output_mw'].iloc[-1]]
+            line_color = plt.get_cmap('tab10')((3 * i + j) % 10) if combine_generators else color
+            line_label = f'{unit}: {label}' if combine_generators else label
+            ax.step(hours, output, where='post', label=line_label, color=line_color,
+                    linestyle=style, linewidth=1.8)
+    ax.set(xlabel='Hour of day', ylabel='Dispatch (MW)', xlim=(start_hour, end_hour))
+    if not combine_generators:
+        ax.set_title(f'{units[0]} — {description}')
     ax.set_ylim(bottom=0)
     ax.set_xticks(np.arange(start_hour, end_hour + 0.001, 3 if end_hour - start_hour > 12 else 1))
     ax.grid(axis='y', alpha=0.2)
-    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.19), ncol=3, frameon=False, fontsize=9)
+    ax.legend(loc='upper center', bbox_to_anchor=(0.5, -0.19), ncol=3, frameon=False,
+              fontsize=8 if combine_generators else 9)
     fig.tight_layout(rect=(0, 0.04 if note else 0, 1, 1))
     if note:
         fig.text(0.5, 0.015, f'Incomplete run: {note}. Curves stop at the last solved interval.',
                  ha='center', fontsize=9)
-    fig.savefig(plot_folder / f'dispatch_{unit}.png', dpi=200)
-    fig.savefig(plot_folder / f'dispatch_{unit}.pdf')
+    filename = 'dispatch_combined' if combine_generators else f'dispatch_{units[0]}'
+    fig.savefig(plot_folder / f'{filename}.png', dpi=200)
+    fig.savefig(plot_folder / f'{filename}.pdf')
     plt.close(fig)
 
 
