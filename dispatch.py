@@ -11,7 +11,8 @@ import pyomo.environ as pyo
 DT = 5 / 60
 
 
-def solve(model, *, dual_reductions=1, allow_infeasible=False):
+def solve(model, *, dual_reductions=1, allow_infeasible=False,
+          presolve=None, feasibility_tolerance=1e-8):
     """Write a Pyomo LP and import gurobi_cl primal/dual JSON results.
 
     The explicit CLI avoids Pyomo's automatic choice of the Gurobi Python API.
@@ -26,9 +27,11 @@ def solve(model, *, dual_reductions=1, allow_infeasible=False):
             'symbolic_solver_labels': True, 'column_order': model.column_order})
         symbols = model.solutions.symbol_map[symbol_id]
         command = [executable, 'OutputFlag=0', 'LogFile=', 'Method=1', 'Threads=1',
-                   'FeasibilityTol=1e-8', 'OptimalityTol=1e-8',
+                   f'FeasibilityTol={feasibility_tolerance}', 'OptimalityTol=1e-8',
                    f'DualReductions={dual_reductions}', 'JSONSolDetail=1',
                    f'ResultFile={solution}', str(lp)]
+        if presolve is not None:
+            command.insert(-1, f'Presolve={presolve}')
         completed = subprocess.run(command, capture_output=True, text=True, check=False)
         if completed.returncode or not solution.exists():
             raise RuntimeError(f'Gurobi failed: {completed.stdout}\n{completed.stderr}')
@@ -195,7 +198,11 @@ def clear(model, *, dual_reductions=1):
     model.rows.add(model.objective.expr == model.optimum)
     weights = np.random.default_rng(20261130).uniform(.5, 1.5, len(model.current))
     model.objective.set_value(sum(weights[g] * p for g, p in model.current.items()))
-    solve(model, dual_reductions=dual_reductions)
+    model.tiebreak_retried = not solve(model, dual_reductions=dual_reductions, allow_infeasible=True)
+    if model.tiebreak_retried:
+        # The 45/60-minute cost locks can trigger numerical infeasibility.
+        # Retry the same LP; prices were already read from the primary solve.
+        solve(model, dual_reductions=dual_reductions, presolve=0, feasibility_tolerance=1e-7)
     output = np.array([pyo.value(p) for p in model.current.values()])
     payments = np.zeros(len(output))
     for key, price in prices.items():

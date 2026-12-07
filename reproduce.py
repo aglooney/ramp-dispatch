@@ -43,11 +43,14 @@ def rolling(minutes, ramp, uncertainty, methods=METHODS):
     for method in methods:
         previous = np.array(data['initial'])
         max_violation = 0.0
+        tiebreak_retry_hours = []
         for k in range(72):
             forecast = demand[k:k + H + 1]
             error = uncertainty / 100 * demand[k + 2] * np.sqrt(np.arange(1, H + 1) / 2)
             model = build_dispatch(method, data, previous, forecast, error)
             output, energy, prices, payments = clear(model, dual_reductions=reductions)
+            if model.tiebreak_retried:
+                tiebreak_retry_hours.append(15 + k / 12)
             violation = max(0., abs(output.sum() - demand[k]),
                 np.max(output - data['p_max']), np.max(np.array(data['p_min']) - output),
                 np.max(output - previous - data['ramp_up']),
@@ -66,7 +69,8 @@ def rolling(minutes, ramp, uncertainty, methods=METHODS):
                 price_rows.append(dict(method=method, hour=15 + k / 12, product=key,
                     price_per_mw_interval=price, requirement_mw=pyo.value(model.products[key].lower)))
             previous = output
-        summaries.append(dict(method=method, completed_intervals=72, max_physical_violation_mw=max_violation))
+        summaries.append(dict(method=method, completed_intervals=72, max_physical_violation_mw=max_violation,
+                              tiebreak_retry_hours=tiebreak_retry_hours))
     dispatch = pd.DataFrame(rows)
     products = pd.DataFrame(price_rows)
     dispatch.to_csv(run / 'dispatch.csv', index=False)
@@ -194,7 +198,7 @@ def main():
             pd.DataFrame(table).to_csv(RESULTS / 'table_2_loc.csv', index=False)
     if args.only in ['all', 'horizons']:
         prices = []
-        for minutes in [10, 20, 30]:
+        for minutes in [5, 15, 30, 45, 60]:
             _, dispatch, _, _ = rolling(minutes, .85, 0, methods=['proposed', 'laed'])
             energy = dispatch.groupby(['hour', 'method']).energy_price_per_mwh.first().unstack()
             for hour, row in energy.iterrows():
@@ -206,9 +210,9 @@ def main():
         platform=platform.platform(), pyomo=pyo.__version__ if hasattr(pyo, '__version__') else __import__('pyomo').__version__,
         gurobi=subprocess.check_output(['gurobi_cl', '--version'], text=True).splitlines()[0],
         wall_seconds=time.perf_counter() - started, scope=args.only), indent=2) + '\n')
-    if args.only == 'all':
+    if args.only in ['all', 'horizons']:
         from plot_results import main as plot
-        plot()
+        plot(args.only)
 
 
 if __name__ == '__main__':

@@ -28,10 +28,26 @@ After running the experiments locally, redraw saved results without a solver:
 python plot_results.py
 ```
 
-For a partial rerun, use `python reproduce.py --only toy`, `--only baseline`,
-`--only loc`, or `--only horizons`. `--only loc` includes the baseline feasible
-slice. Partial runs update data; run `plot_results.py` after all required data
-are present. Run `python reproduce.py` to generate the complete results locally.
+To reproduce only the horizon-sensitivity pricing plot:
+
+```sh
+python reproduce.py --only horizons
+```
+
+This solves Enhanced Product and LAED for **5, 15, 30, 45, and 60 minutes**, with
+ramps x0.85 and zero uncertainty, using the saved RTS net-load profile. It writes
+`results/horizon_price_differences.csv`, each horizon's dispatch and settings,
+and `results/figures/rts_horizon_price_differences.pdf` plus a PNG preview.
+No other experiment outputs are needed. To redraw only this plot from its CSV:
+
+```sh
+python plot_results.py --only horizons
+```
+
+Other partial reruns are `python reproduce.py --only toy`, `--only baseline`,
+and `--only loc`. `--only loc` includes the baseline feasible slice. These
+partial runs update data; run `plot_results.py` after all required data are
+present. Run `python reproduce.py` to generate the complete results locally.
 
 ## Report mapping
 
@@ -41,7 +57,7 @@ are present. Run `python reproduce.py` to generate the complete results locally.
 | Figure 1: feasible current outputs | 16:55, common inherited output, ramps x0.95, 2% box; `feasible_region_*.csv` and settings JSON | `figures/feasible_region.pdf` |
 | Figure 2: rolling dispatch | 72 five-minute clearings, ramps x0.95, 2% box; `rts_10min_ramp0.95_error2/dispatch.csv` | `figures/dispatch_combined.pdf` |
 | Table 2: aggregate ex-post LOC | Eight settings below; each run's dispatch, product prices, and generator LOC; `table_2_loc.csv` | `table_2_loc.tex` |
-| Figure 3: horizon sensitivity | Ramps x0.85, zero uncertainty, 10/20/30 minutes; `horizon_price_differences.csv` and corresponding runs | `figures/rts_horizon_price_differences.pdf` |
+| Figure 3: horizon sensitivity | Ramps x0.85, zero uncertainty, 5/15/30/45/60 minutes; `horizon_price_differences.csv` and corresponding runs | `figures/rts_horizon_price_differences.pdf` |
 | Appendix reversal figure | Same Pyomo-solved toy as Table 1; `reversal_data.json` | `figures/reversal_demonstration.pdf` |
 
 Table 2 settings `(ramp multiplier, uncertainty percent)` are:
@@ -96,11 +112,11 @@ complete 72-interval paths.
 - Economic prices are read before locking the primary objective and applying
   the common seeded linear tie-break (NumPy seed 20261130). LP dual prices can
   be nonunique; no uniqueness or monotonic horizon-price trend is claimed.
-  Migrating the original API-based runs to this Pyomo/CLI implementation
-  preserved all 24 reported LOC values to the cent and dispatch to within
-  `1.2e-8` MW. Four of 216 horizon-price differences changed (at most
-  $1.70/MWh); the regenerated horizon figure reflects these changes. The earlier
-  runs used Gurobi 13.0.3, while the checked CLI installation is 13.0.1.
+  If the secondary solve reports infeasibility at the cost lock, the identical
+  LP is retried with `Presolve=0` and `FeasibilityTol=1e-7`. This handles numerical
+  failures observed in the 45/60-minute cases; model constraints and primary
+  prices are unchanged. Retry hours are recorded in each run's settings JSON,
+  and returned dispatches must still satisfy the `1e-6` MW physical checks.
 - Energy prices are balance duals divided by 5/60, in dollars/MWh, holding
   capability requirements fixed. Capability multipliers are dollars/MW per
   clearing. Actual revenue includes energy and credited capability payments.
@@ -108,8 +124,11 @@ complete 72-interval paths.
   at fixed market prices and with identical supplier capacity/ramp/initial
   conditions. A deviation may earn the same locally feasible capability
   payments. LAED receives energy-only payments. No ex-ante experiments are run.
-- The proven equivalence is for two future intervals. The 20/30-minute curves
+- The proven equivalence is for two future intervals. The horizon curves
   compare operational prices and do not test full feasible-region equivalence.
+  The enhanced product imposes its endpoint and adjacent-transition constraints
+  throughout each horizon. The saved demand tail supplies all 12 future
+  intervals even at the final clearing of the 60-minute case.
 
 Each run writes its environment to `results/run_environment.json`. PDF figures,
 PNG previews, LaTeX tables, and CSV/JSON backing data are generated locally and

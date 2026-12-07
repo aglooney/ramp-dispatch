@@ -1,4 +1,5 @@
 """Render the report's four figures and two tables from saved result data."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -70,17 +71,20 @@ def rolling_dispatch():
 
 def horizon_prices():
     data = pd.read_csv(RESULTS / 'horizon_price_differences.csv')
-    fig, ax = plt.subplots(figsize=(9, 3.9))
-    for horizon, color in zip([10, 20, 30], ['#0072b2', '#d55e00', '#009e73']):
+    fig, ax = plt.subplots(figsize=(9, 3.7))
+    for horizon, color, style, width in zip([5, 15, 30, 45, 60],
+            ['#0072B2', '#D55E00', '#009E73', '#9B51A0', '#333333'],
+            ['-', '--', '-.', ':', (0, (5, 2, 1, 2))], [2.0, 2.0, 2.0, 2.5, 1.8]):
         rows = data[data.horizon_minutes.eq(horizon)].sort_values('hour')
         ax.step(np.r_[rows.hour, 21], np.r_[rows.price_difference_per_mwh, rows.price_difference_per_mwh.iloc[-1]],
-                where='post', color=color, linewidth=1.8, label=f'LAED - Proposed, {horizon} min')
-    ax.set(xlim=(15, 21), xlabel='Hour of day', ylabel='Energy price difference ($/MWh)')
-    ax.set_xticks(np.arange(15, 22))
-    ax.grid(axis='y', color='#dddddf', linewidth=.7)
+                where='post', color=color, linestyle=style, linewidth=width, label=f'{horizon} min')
+    ax.axhline(0, color='0.45', linewidth=.6, zorder=0)
+    ax.set(xlim=(15, 21), xticks=np.arange(15, 22), xlabel='Hour of day',
+           ylabel='LAED − Enhanced price ($/MWh)')
+    ax.grid(axis='y', color='0.88', linewidth=.7)
     ax.set_axisbelow(True)
-    fig.legend(loc='upper center', bbox_to_anchor=(.55, 1.01), ncol=3, frameon=False, fontsize=9.5)
-    fig.subplots_adjust(left=.105, right=.985, bottom=.16, top=.86)
+    ax.legend(loc='lower center', bbox_to_anchor=(.5, 1.015), ncol=5, frameon=False)
+    fig.subplots_adjust(left=.10, right=.985, bottom=.17, top=.84)
     save(fig, 'rts_horizon_price_differences')
 
 
@@ -153,17 +157,22 @@ def tables():
     (RESULTS / 'table_2_loc.tex').write_text('\n'.join(lines) + '\n')
 
 
-def main():
+def main(only='all'):
     FIGURES.mkdir(parents=True, exist_ok=True)
     plt.rcParams.update({'font.family': 'DejaVu Sans', 'font.size': 11, 'pdf.fonttype': 42,
                          'axes.spines.top': False, 'axes.spines.right': False})
-    feasible_region()
-    rolling_dispatch()
     horizon_prices()
-    reversal()
-    tables()
-    print(f'Saved four report figures and two tables in {RESULTS}', flush=True)
+    if only == 'all':
+        feasible_region()
+        rolling_dispatch()
+        reversal()
+        tables()
+        print(f'Saved four report figures and two tables in {RESULTS}', flush=True)
+    else:
+        print(f'Saved {FIGURES / "rts_horizon_price_differences.pdf"} and PNG preview', flush=True)
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--only', choices=['all', 'horizons'], default='all')
+    main(parser.parse_args().only)
