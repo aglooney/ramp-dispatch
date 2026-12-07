@@ -1,185 +1,256 @@
-"""Build the three dispatch models. Solve them in simulate.py."""
-import gurobipy as gp
-from gurobipy import GRB
+"""Report models in Pyomo; Gurobi's command-line executable solves the LPs."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+import numpy as np
+import pyomo.environ as pyo
+
+DT = 5 / 60
 
 
-def miso_dispatch(p_min, p_max, ramp_up, ramp_down, cost_lines,
-                  previous, load, error, dt):
-    """Single-interval dispatch with one upward product at the horizon endpoint."""
-    G = range(len(p_max))
-    H = len(load) - 1
-    model = gp.Model('miso')
-    model.Params.OutputFlag = 0
-    model.Params.Method = 1
-    model.Params.FeasibilityTol = 1e-8
-    model.Params.OptimalityTol = 1e-8
+def solve(model, *, dual_reductions=1, allow_infeasible=False):
+    """Write a Pyomo LP and import gurobi_cl primal/dual JSON results.
 
-    # Variables and current production cost
-    P = model.addVars(G, lb=p_min, ub=p_max, name='P')
-    C = model.addVars(G, lb=-GRB.INFINITY, name='C')
-    r_up = model.addVars(G, name='r_up')
-    for g in G:
-        for slope, intercept in cost_lines[g]:
-            model.addConstr(C[g] >= dt * (slope * P[g] + intercept))
-    model.setObjective(gp.quicksum(C[g] for g in G), GRB.MINIMIZE)
+    The explicit CLI avoids Pyomo's automatic choice of the Gurobi Python API.
+    JSONSolDetail=1 retains every primal value and constraint multiplier.
+    """
+    executable = shutil.which('gurobi_cl')
+    if executable is None:
+        raise RuntimeError('Install Gurobi Optimizer and put gurobi_cl on PATH.')
+    with tempfile.TemporaryDirectory(prefix='ramp_dispatch_') as directory:
+        lp, solution = Path(directory) / 'model.lp', Path(directory) / 'solution.json'
+        _, symbol_id = model.write(str(lp), io_options={
+            'symbolic_solver_labels': True, 'column_order': model.column_order})
+        symbols = model.solutions.symbol_map[symbol_id]
+        command = [executable, 'OutputFlag=0', 'LogFile=', 'Method=1', 'Threads=1',
+                   'FeasibilityTol=1e-8', 'OptimalityTol=1e-8',
+                   f'DualReductions={dual_reductions}', 'JSONSolDetail=1',
+                   f'ResultFile={solution}', str(lp)]
+        completed = subprocess.run(command, capture_output=True, text=True, check=False)
+        if completed.returncode or not solution.exists():
+            raise RuntimeError(f'Gurobi failed: {completed.stdout}\n{completed.stderr}')
+        result = json.loads(solution.read_text())
+        status = result['SolutionInfo']['Status']
+        if status == 3 and allow_infeasible:
+            return False
+        if status != 2:
+            raise RuntimeError(f'{model.name}: Gurobi status {status}; no result reported.')
+        if max(result['SolutionInfo'].get(key, 0) for key in ['BoundVio', 'ConstrVio']) > 1e-6:
+            raise RuntimeError(f'{model.name}: solver returned an excessive primal violation.')
+        for variable in result['Vars']:
+            symbols.getObject(variable['VarName']).set_value(variable['X'], skip_validation=True)
+        model.dual.clear()
+        for constraint in result['Constrs']:
+            model.dual[symbols.getObject(constraint['ConstrName'])] = constraint['Pi']
+        model.optimum = result['SolutionInfo']['ObjVal']
+    return True
 
-    # Current balance and physical ramp limits
-    balance = model.addConstr(gp.quicksum(P[g] for g in G) == load[0])
-    for g in G:
-        model.addConstr(P[g] - previous[g] <= ramp_up[g])
-        model.addConstr(previous[g] - P[g] <= ramp_down[g])
 
-    # Upward capability at the final look-ahead interval
-    for g in G:
-        model.addConstr(r_up[g] <= p_max[g] - P[g])
-        model.addConstr(r_up[g] <= H * ramp_up[g])
-    name = f'up_endpoint_{H}'
-    requirement = max(0, load[H] - load[0] + error[H - 1])
-    products = {name: model.addConstr(gp.quicksum(r_up[g] for g in G) >= requirement)}
-    quantities = {name: [r_up[g] for g in G]}
-    return model, P, balance, products, quantities
+def current_model(data, previous, load):
+    model = pyo.ConcreteModel()
+    model.G = pyo.RangeSet(0, len(previous) - 1)
+    model.P = pyo.Var(model.G, bounds=lambda m, g: (data['p_min'][g], data['p_max'][g]))
+    model.C = pyo.Var(model.G, domain=pyo.Reals)
+    model.column_order = list(model.P.values()) + list(model.C.values())
+    model.rows = pyo.ConstraintList()
+    for g in model.G:
+        for slope, intercept in data['cost_lines'][g]:
+            model.rows.add(model.C[g] >= DT * (slope * model.P[g] + intercept))
+    model.objective = pyo.Objective(expr=sum(model.C.values()))
+    model.balance = model.rows.add(sum(model.P.values()) == load[0])
+    for g in model.G:
+        model.rows.add(model.P[g] - previous[g] <= data['ramp_up'][g])
+        model.rows.add(previous[g] - model.P[g] <= data['ramp_down'][g])
+    model.current = dict(model.P.items())
+    model.products, model.quantities = {}, {}
+    model.dual = pyo.Suffix(direction=pyo.Suffix.IMPORT)
+    return model
 
 
-def proposed_dispatch(p_min, p_max, ramp_up, ramp_down, cost_lines,
-                      previous, load, error, dt):
-    """Single-interval dispatch with endpoint, transition, and range products."""
-    G = range(len(p_max))
-    H = len(load) - 1
-    W = range(1, H + 1)
-    model = gp.Model('proposed')
-    model.Params.OutputFlag = 0
-    model.Params.Method = 1
-    model.Params.FeasibilityTol = 1e-8
-    model.Params.OptimalityTol = 1e-8
+def product_dispatch(data, previous, load, error, kind='proposed'):
+    """Endpoint-only, Zhang award-growth, or corrected ramp-product clearing.
 
-    # Variables and current production cost
-    P = model.addVars(G, lb=p_min, ub=p_max, name='P')
-    C = model.addVars(G, lb=-GRB.INFINITY, name='C')
-    r_up = model.addVars(G, W, name='r_up')
-    r_down = model.addVars(G, W, name='r_down')
-    for g in G:
-        for slope, intercept in cost_lines[g]:
-            model.addConstr(C[g] >= dt * (slope * P[g] + intercept))
-    model.setObjective(gp.quicksum(C[g] for g in G), GRB.MINIMIZE)
+    'miso' is the upward-only RTS comparator. 'standard' includes both endpoint
+    directions for the deterministic toy. 'zhang' is used only in that toy.
+    """
+    model = current_model(data, previous, load)
+    model.name = kind
+    H = len(error)
+    leads = [H] if kind in ('miso', 'standard') else list(range(1, H + 1))
+    model.r_up = pyo.Var(model.G, leads, domain=pyo.NonNegativeReals)
+    model.column_order += list(model.r_up.values())
+    if kind != 'miso':
+        model.r_down = pyo.Var(model.G, leads, domain=pyo.NonNegativeReals)
+        model.column_order += list(model.r_down.values())
+    directions = [('up', model.r_up, data['ramp_up'], 1)]
+    if kind != 'miso':
+        directions.append(('down', model.r_down, data['ramp_down'], -1))
+    for g in model.G:
+        for tau in leads:
+            for direction, awards, ramps, sign in directions:
+                room = data['p_max'][g] - model.P[g] if sign == 1 else model.P[g] - data['p_min'][g]
+                model.rows.add(awards[g, tau] <= room)
+            for direction, awards, ramps, sign in directions:
+                if kind in ('miso', 'standard'):
+                    model.rows.add(awards[g, tau] <= tau * ramps[g])
+                else:
+                    last = awards[g, tau - 1] if tau > 1 else 0
+                    model.rows.add(awards[g, tau] - last >= 0)
+                    model.rows.add(awards[g, tau] - last <= ramps[g])
 
-    # Current balance and physical ramp limits
-    balance = model.addConstr(gp.quicksum(P[g] for g in G) == load[0])
-    for g in G:
-        model.addConstr(P[g] - previous[g] <= ramp_up[g])
-        model.addConstr(previous[g] - P[g] <= ramp_down[g])
+    transitions = list(range(2, H + 1)) if kind == 'proposed' else []
+    model.q_up = pyo.Var(model.G, transitions, domain=pyo.NonNegativeReals)
+    model.q_down = pyo.Var(model.G, transitions, domain=pyo.NonNegativeReals)
+    range_leads = [tau for tau in transitions if error[tau - 1] > 0]
+    model.q_range = pyo.Var(model.G, range_leads, domain=pyo.NonNegativeReals)
+    for tau in transitions:
+        model.column_order += [model.q_up[g, tau] for g in model.G]
+        model.column_order += [model.q_down[g, tau] for g in model.G]
+        if tau in range_leads:
+            model.column_order += [model.q_range[g, tau] for g in model.G]
 
-    # Headroom, footroom, and growth of capability across the window
-    for g in G:
-        for tau in W:
-            model.addConstr(r_up[g, tau] <= p_max[g] - P[g])
-            model.addConstr(r_down[g, tau] <= P[g] - p_min[g])
-            last_up = r_up[g, tau - 1] if tau > 1 else 0
-            last_down = r_down[g, tau - 1] if tau > 1 else 0
-            model.addConstr(r_up[g, tau] - last_up >= 0)
-            model.addConstr(r_up[g, tau] - last_up <= ramp_up[g])
-            model.addConstr(r_down[g, tau] - last_down >= 0)
-            model.addConstr(r_down[g, tau] - last_down <= ramp_down[g])
+    def procure(name, quantities, requirement):
+        model.products[name] = model.rows.add(sum(quantities) >= requirement)
+        model.quantities[name] = quantities
 
-    products, quantities = {}, {}
-    for tau in W:
-        # Directional endpoints at every future interval
-        up_name = f'up_endpoint_{tau}'
-        down_name = f'down_endpoint_{tau}'
-        products[up_name] = model.addConstr(
-            gp.quicksum(r_up[g, tau] for g in G)
-            >= max(0, load[tau] - load[0] + error[tau - 1]))
-        products[down_name] = model.addConstr(
-            gp.quicksum(r_down[g, tau] for g in G)
-            >= max(0, load[0] - load[tau] + error[tau - 1]))
-        quantities[up_name] = [r_up[g, tau] for g in G]
-        quantities[down_name] = [r_down[g, tau] for g in G]
-
-        if tau >= 2:
-            # Credits are bounded by both ramp rates and available excursions.
-            q_up = model.addVars(G, name=f'q_up_{tau}')
-            q_down = model.addVars(G, name=f'q_down_{tau}')
-            q_range = model.addVars(G, name=f'q_range_{tau}')
-            for g in G:
-                model.addConstr(q_up[g] <= ramp_up[g])
-                model.addConstr(q_up[g] <= r_up[g, tau] + r_down[g, tau - 1])
-                model.addConstr(q_down[g] <= ramp_down[g])
-                model.addConstr(q_down[g] <= r_down[g, tau] + r_up[g, tau - 1])
-                model.addConstr(q_range[g] <= ramp_up[g] + ramp_down[g])
-                model.addConstr(q_range[g] <= r_up[g, tau] + r_down[g, tau])
-
-            up_name = f'up_transition_{tau}'
-            down_name = f'down_transition_{tau}'
-            range_name = f'range_{tau}'
+    for tau in leads:
+        for direction, awards, ramps, sign in directions:
+            procure(f'{direction}_endpoint_{tau}', [awards[g, tau] for g in model.G],
+                    max(0, sign * (load[tau] - load[0]) + error[tau - 1]))
+        if kind == 'zhang':
+            for direction, awards, ramps, sign in directions:
+                model.rows.add(sum(awards[g, tau] - (awards[g, tau - 1] if tau > 1 else 0)
+                                   for g in model.G) >= sign * (load[tau] - load[tau - 1]))
+        if tau in transitions:
+            for g in model.G:
+                model.rows.add(model.q_up[g, tau] <= data['ramp_up'][g])
+                model.rows.add(model.q_up[g, tau] <= model.r_up[g, tau] + model.r_down[g, tau - 1])
+                model.rows.add(model.q_down[g, tau] <= data['ramp_down'][g])
+                model.rows.add(model.q_down[g, tau] <= model.r_down[g, tau] + model.r_up[g, tau - 1])
+                if tau in range_leads:
+                    model.rows.add(model.q_range[g, tau] <= data['ramp_up'][g] + data['ramp_down'][g])
+                    model.rows.add(model.q_range[g, tau] <= model.r_up[g, tau] + model.r_down[g, tau])
             width = error[tau - 1] + error[tau - 2]
-            products[up_name] = model.addConstr(
-                gp.quicksum(q_up[g] for g in G)
-                >= max(0, load[tau] - load[tau - 1] + width))
-            products[down_name] = model.addConstr(
-                gp.quicksum(q_down[g] for g in G)
-                >= max(0, load[tau - 1] - load[tau] + width))
-            products[range_name] = model.addConstr(
-                gp.quicksum(q_range[g] for g in G) >= 2 * error[tau - 1])
-            quantities[up_name] = [q_up[g] for g in G]
-            quantities[down_name] = [q_down[g] for g in G]
-            quantities[range_name] = [q_range[g] for g in G]
-
-    return model, P, balance, products, quantities
+            procure(f'up_transition_{tau}', [model.q_up[g, tau] for g in model.G],
+                    max(0, load[tau] - load[tau - 1] + width))
+            procure(f'down_transition_{tau}', [model.q_down[g, tau] for g in model.G],
+                    max(0, load[tau - 1] - load[tau] + width))
+            if tau in range_leads:
+                procure(f'range_{tau}', [model.q_range[g, tau] for g in model.G], 2 * error[tau - 1])
+    return model
 
 
-def laed_dispatch(p_min, p_max, ramp_up, ramp_down, cost_lines,
-                  previous, load, error, dt, current_cost_only=False):
-    """Adaptive robust LAED: current cost plus worst-case total future cost."""
-    G = range(len(p_max))
-    H = len(load) - 1
-
-    # Build a causal tree: each node branches to the next low/high load.
-    # Scenarios with the same observed history share the same dispatch.
-    parent = {}
-    demand = {0: load[0]}
-    path = {0: []}
-    frontier = [0]
-    for tau in range(1, H + 1):
+def laed_dispatch(data, previous, load, error):
+    """Causal box-robust LAED; zero widths reduce to deterministic LAED."""
+    parent, demand, paths, frontier = {}, {0: load[0]}, {0: []}, [0]
+    for tau, width in enumerate(error, start=1):
         children = []
-        future_loads = [load[tau]] if error[tau - 1] == 0 else [
-            load[tau] - error[tau - 1], load[tau] + error[tau - 1]]
         for node in frontier:
-            for future_load in future_loads:
+            for future in ([load[tau]] if width == 0 else [load[tau] - width, load[tau] + width]):
                 child = len(demand)
-                parent[child] = node
-                demand[child] = future_load
-                path[child] = path[node] + [child]
+                parent[child], demand[child], paths[child] = node, future, paths[node] + [child]
                 children.append(child)
         frontier = children
-
-    model = gp.Model('laed')
-    model.Params.OutputFlag = 0
-    model.Params.Method = 1
-    model.Params.FeasibilityTol = 1e-8
-    model.Params.OptimalityTol = 1e-8
-
-    # Dispatch and production cost at each node
-    P, C, balances = {}, {}, {}
+    model = pyo.ConcreteModel(name='laed')
+    model.G = pyo.RangeSet(0, len(previous) - 1)
+    model.N = pyo.Set(initialize=list(demand))
+    model.P = pyo.Var(model.N, model.G, bounds=lambda m, n, g: (data['p_min'][g], data['p_max'][g]))
+    model.C = pyo.Var(model.N, model.G, domain=pyo.Reals)
+    model.rows = pyo.ConstraintList()
+    model.column_order = []
     for node in demand:
-        for g in G:
-            P[g, node] = model.addVar(lb=p_min[g], ub=p_max[g], name=f'P_{g}_{node}')
-            C[g, node] = model.addVar(lb=-GRB.INFINITY, name=f'C_{g}_{node}')
-            for slope, intercept in cost_lines[g]:
-                model.addConstr(C[g, node] >= dt * (slope * P[g, node] + intercept))
-            last = previous[g] if node == 0 else P[g, parent[node]]
-            model.addConstr(P[g, node] - last <= ramp_up[g])
-            model.addConstr(last - P[g, node] <= ramp_down[g])
-        balances[node] = model.addConstr(
-            gp.quicksum(P[g, node] for g in G) == demand[node])
+        for g in model.G:
+            model.column_order += [model.P[node, g], model.C[node, g]]
+            for slope, intercept in data['cost_lines'][g]:
+                model.rows.add(model.C[node, g] >= DT * (slope * model.P[node, g] + intercept))
+            last = previous[g] if node == 0 else model.P[parent[node], g]
+            model.rows.add(model.P[node, g] - last <= data['ramp_up'][g])
+            model.rows.add(last - model.P[node, g] <= data['ramp_down'][g])
+        balance = model.rows.add(sum(model.P[node, g] for g in model.G) == demand[node])
+        if node == 0:
+            model.balance = balance
+    model.worst_future_cost = pyo.Var(domain=pyo.Reals)
+    model.column_order.append(model.worst_future_cost)
+    for leaf in frontier:
+        model.rows.add(model.worst_future_cost >= sum(model.C[node, g] for node in paths[leaf] for g in model.G))
+    model.objective = pyo.Objective(expr=sum(model.C[0, g] for g in model.G) + model.worst_future_cost)
+    model.current = {g: model.P[0, g] for g in model.G}
+    model.products, model.quantities = {}, {}
+    model.dual = pyo.Suffix(direction=pyo.Suffix.IMPORT)
+    return model
 
-    # The future cost is the largest cumulative cost along any tree path.
-    objective = gp.quicksum(C[g, 0] for g in G)
-    if not current_cost_only:
-        worst_future_cost = model.addVar(lb=-GRB.INFINITY, name='worst_future_cost')
-        for leaf in frontier:
-            model.addConstr(worst_future_cost >= gp.quicksum(
-                C[g, node] for node in path[leaf] for g in G))
-        objective += worst_future_cost
-    model.setObjective(objective, GRB.MINIMIZE)
 
-    current_output = {g: P[g, 0] for g in G}
-    return model, current_output, balances[0], {}, {}
+def build_dispatch(method, data, previous, load, error):
+    return laed_dispatch(data, previous, load, error) if method == 'laed' else product_dispatch(data, previous, load, error, method)
+
+
+def clear(model, *, dual_reductions=1):
+    """Economic solve, prices, then the report's common dispatch tie-break."""
+    solve(model, dual_reductions=dual_reductions)
+    energy = model.dual[model.balance] / DT
+    prices = {key: model.dual[row] for key, row in model.products.items()}
+    model.rows.add(model.objective.expr == model.optimum)
+    weights = np.random.default_rng(20261130).uniform(.5, 1.5, len(model.current))
+    model.objective.set_value(sum(weights[g] * p for g, p in model.current.items()))
+    solve(model, dual_reductions=dual_reductions)
+    output = np.array([pyo.value(p) for p in model.current.values()])
+    payments = np.zeros(len(output))
+    for key, price in prices.items():
+        payments += price * np.array([pyo.value(q) for q in model.quantities[key]])
+    return output, energy, prices, payments
+
+
+def supplier_profit(data, g, initial, energy_prices, capability_prices):
+    """Whole-period price-taking self-schedule for the report's ex-post LOC."""
+    T = range(len(energy_prices))
+    model = pyo.ConcreteModel(name='supplier')
+    model.P = pyo.Var(T, bounds=(data['p_min'][g], data['p_max'][g]))
+    model.C = pyo.Var(T, domain=pyo.Reals)
+    model.awards = pyo.VarList(domain=pyo.NonNegativeReals)
+    model.column_order = list(model.P.values()) + list(model.C.values())
+    model.rows = pyo.ConstraintList()
+    objective = 0
+    for t in T:
+        last = initial if t == 0 else model.P[t - 1]
+        model.rows.add(model.P[t] - last <= data['ramp_up'][g])
+        model.rows.add(last - model.P[t] <= data['ramp_down'][g])
+        for slope, intercept in data['cost_lines'][g]:
+            model.rows.add(model.C[t] >= DT * (slope * model.P[t] + intercept))
+        objective += DT * energy_prices[t] * model.P[t] - model.C[t]
+        if any(price > 0 for price in capability_prices[t].values()):
+            up = {tau: model.awards.add() for tau in [1, 2]}
+            down = {tau: model.awards.add() for tau in [1, 2]}
+            model.column_order += list(up.values()) + list(down.values())
+            for tau in [1, 2]:
+                model.rows.add(up[tau] <= data['p_max'][g] - model.P[t])
+                model.rows.add(down[tau] <= model.P[t] - data['p_min'][g])
+                for awards, ramp in [(up, data['ramp_up'][g]), (down, data['ramp_down'][g])]:
+                    last_award = awards[tau - 1] if tau > 1 else 0
+                    model.rows.add(awards[tau] - last_award >= 0)
+                    model.rows.add(awards[tau] - last_award <= ramp)
+            for name, price in capability_prices[t].items():
+                if price <= 0:
+                    continue
+                kind, tau = name.rsplit('_', 1)
+                tau = int(tau)
+                if kind.endswith('endpoint'):
+                    credit = up[tau] if kind.startswith('up') else down[tau]
+                else:
+                    credit = model.awards.add()
+                    model.column_order.append(credit)
+                    if kind == 'up_transition':
+                        ramp, room = data['ramp_up'][g], up[tau] + down[tau - 1]
+                    elif kind == 'down_transition':
+                        ramp, room = data['ramp_down'][g], down[tau] + up[tau - 1]
+                    else:
+                        ramp, room = data['ramp_up'][g] + data['ramp_down'][g], up[tau] + down[tau]
+                    model.rows.add(credit <= ramp)
+                    model.rows.add(credit <= room)
+                objective += price * credit
+    model.objective = pyo.Objective(expr=objective, sense=pyo.maximize)
+    model.dual = pyo.Suffix(direction=pyo.Suffix.IMPORT)
+    solve(model)
+    return model.optimum
