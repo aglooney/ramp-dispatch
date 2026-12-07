@@ -1,0 +1,20 @@
+{
+  "look_ahead_minutes": 5,
+  "ramp_multiplier": 0.85,
+  "uncertainty_percent": 0,
+  "dual_reductions": 0,
+  "completed": [
+    {
+      "method": "proposed",
+      "completed_intervals": 72,
+      "max_physical_violation_mw": 1.2073542166035622e-10,
+      "tiebreak_retry_hours": []
+    },
+    {
+      "method": "laed",
+      "completed_intervals": 72,
+      "max_physical_violation_mw": 1.7263914742216002e-09,
+      "tiebreak_retry_hours": []
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "minimum_MW": 0,
+  "maximum_MW": 4.5,
+  "initial_output_MW": 3,
+  "ramp_limit_MW_per_interval": 2,
+  "cases": [
+    {
+      "demand_MW": [
+        3.0,
+        2.0,
+        4.0
+      ],
+      "standard": true,
+      "zhang": false,
+      "proposed": true,
+      "laed": true
+    },
+    {
+      "demand_MW": [
+        3.0,
+        1.0,
+        4.0
+      ],
+      "standard": true,
+      "zhang": false,
+      "proposed": false,
+      "laed": false
+    }
+  ]
+}

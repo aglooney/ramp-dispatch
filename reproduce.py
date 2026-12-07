@@ -16,7 +16,7 @@ from dispatch import DT, build_dispatch, clear, solve, supplier_profit
 ROOT = Path(__file__).resolve().parent
 RESULTS = ROOT / 'results'
 METHODS = ['miso', 'proposed', 'laed']
-LOC_SETTINGS = [(.90, .5), (.90, 1), (.92, 1), (.92, 2),
+LOC_SETTINGS = [(.90, 1), (.92, 1), (.92, 2),
                 (.95, 1), (.95, 2), (1.25, 1), (1.25, 3)]
 
 

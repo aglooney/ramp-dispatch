@@ -1,4 +1,4 @@
-"""Render the report's four figures and two tables from saved result data."""
+"""Render the report's five figures and three tables from saved result data."""
 import argparse
 import json
 import os
@@ -40,7 +40,7 @@ def feasible_region():
         xy = vertices[vertices.method.eq(method)][UNITS].to_numpy()
         xy = np.vstack([xy, xy[0]])
         ax.plot(*xy.T, color=colors[j], linestyle=styles[j], linewidth=3.3 if j == 1 else 1.8,
-                label=['10-minute MISO product', 'Proposed product', 'Causal robust LAED'][j])
+                label=['MISO 10-min product', 'Proposed product', 'Adaptive robust LAED'][j])
         ax.plot(*decisions.loc[method, UNITS].to_numpy(), marker=markers[j], color=colors[j],
                 markerfacecolor='white', markeredgewidth=2.4, markersize=12, zorder=5)
     ax.set(xlabel=f'{UNITS[0]} current output (MW)', ylabel=f'{UNITS[1]} current output (MW)')
@@ -69,6 +69,36 @@ def rolling_dispatch():
     save(fig, 'dispatch_combined')
 
 
+def prices():
+    run = RESULTS / 'rts_10min_ramp0.95_error2'
+    energy = pd.read_csv(run / 'dispatch.csv').groupby(['hour', 'method']).energy_price_per_mwh.first().unstack()
+    products = pd.read_csv(run / 'product_prices.csv')
+    colors = ['#C4651A', '#0072B2', '#76409C']
+    fig, (top, bottom) = plt.subplots(2, 1, figsize=(9, 4.6), sharex=True, height_ratios=[2.2, 1])
+    for j, method in enumerate(METHODS):
+        top.step(np.r_[energy.index, 21], np.r_[energy[method], energy[method].iloc[-1]], where='post',
+                 color=colors[j], linestyle=STYLES[j], linewidth=1.8, label=LABELS[j])
+    # One capability price per product; only products that are ever positive are drawn separately.
+    names = {'up_endpoint_1': 'upward endpoint, +5 min', 'up_endpoint_2': 'upward endpoint, +10 min'}
+    for j, method in enumerate(METHODS[:2]):
+        rows = products[products.method.eq(method)]
+        table = rows.pivot(index='hour', columns='product', values='price_per_mw_interval')
+        shown = [c for c in table if table[c].max() > 1e-9] or ['up_endpoint_2']
+        for product in shown:
+            bottom.step(np.r_[table.index, 21], np.r_[table[product], table[product].iloc[-1]], where='post',
+                        color=colors[j], linestyle=STYLES[j], linewidth=1.8,
+                        label=f'{LABELS[j]}: {names.get(product, product)}')
+    top.set(ylabel='Energy price ($/MWh)')
+    bottom.set(xlim=(15, 21), xticks=np.arange(15, 22), xlabel='Hour of day', ylabel='Capability\nprice ($/MW)')
+    for ax in (top, bottom):
+        ax.grid(axis='y', color='0.88', linewidth=.7)
+        ax.set_axisbelow(True)
+    top.legend(loc='lower center', bbox_to_anchor=(.5, 1.0), ncol=3, frameon=False, fontsize=9)
+    bottom.legend(loc='upper right', frameon=False, fontsize=8)
+    fig.subplots_adjust(left=.10, right=.985, bottom=.12, top=.91, hspace=.12)
+    save(fig, 'rts_prices')
+
+
 def horizon_prices():
     data = pd.read_csv(RESULTS / 'horizon_price_differences.csv')
     fig, ax = plt.subplots(figsize=(9, 3.7))
@@ -80,7 +110,7 @@ def horizon_prices():
                 where='post', color=color, linestyle=style, linewidth=width, label=f'{horizon} min')
     ax.axhline(0, color='0.45', linewidth=.6, zorder=0)
     ax.set(xlim=(15, 21), xticks=np.arange(15, 22), xlabel='Hour of day',
-           ylabel='LAED − Enhanced price ($/MWh)')
+           ylabel='LAED − Proposed price ($/MWh)')
     ax.grid(axis='y', color='0.88', linewidth=.7)
     ax.set_axisbelow(True)
     ax.legend(loc='lower center', bbox_to_anchor=(.5, 1.015), ncol=5, frameon=False)
@@ -98,7 +128,7 @@ def reversal():
                  ha='center', va='top', fontsize=8.5)
         fig.legend(handles=[Patch(facecolor='0.92', edgecolor='0.55', label='Physical capability'),
             Line2D([], [], color='0.12', marker='o', label='Demand'),
-            Line2D([], [], color='#37699a', linestyle='--', label='Conventional RP'),
+            Line2D([], [], color='#37699a', linestyle='--', label='Standard RP'),
             Line2D([], [], color='#ad7034', linestyle='--', label='Zhang enhanced RP')],
             loc='upper center', bbox_to_anchor=(.51, .90), ncol=4, frameon=False,
             fontsize=7.5, handlelength=1.4, columnspacing=1.2)
@@ -155,6 +185,17 @@ def tables():
         lines.append(' & '.join([f'{row.ramp_multiplier:.2f}', f'{row.uncertainty_percent:.1f}'] + cells) + r' \\')
     lines += [r'\hline', r'\end{tabular}']
     (RESULTS / 'table_2_loc.tex').write_text('\n'.join(lines) + '\n')
+    # Six-hour totals for the baseline run: all units, all 72 clearings.
+    run = pd.read_csv(RESULTS / 'rts_10min_ramp0.95_error2/dispatch.csv')
+    totals = run.groupby('method')[['production_cost', 'energy_revenue', 'product_revenue', 'profit']].sum().loc[METHODS]
+    totals.to_csv(RESULTS / 'table_payments.csv')
+    lines = [r'\begin{tabular}{lrrr}', r'\hline', r' & MISO 10-min & Proposed & Adaptive Robust LAED \\', r'\hline']
+    for column, name in [('production_cost', 'Production cost'), ('energy_revenue', 'Energy payments'),
+                         ('product_revenue', 'Capability payments'), ('profit', 'Generator profit')]:
+        cells = ['--' if column == 'product_revenue' and m == 'laed' else f'{totals.loc[m, column]:,.0f}' for m in METHODS]
+        lines.append(' & '.join([name + r' (\$)'] + cells) + r' \\')
+    lines += [r'\hline', r'\end{tabular}']
+    (RESULTS / 'table_payments.tex').write_text('\n'.join(lines) + '\n')
 
 
 def main(only='all'):
@@ -165,9 +206,10 @@ def main(only='all'):
     if only == 'all':
         feasible_region()
         rolling_dispatch()
+        prices()
         reversal()
         tables()
-        print(f'Saved four report figures and two tables in {RESULTS}', flush=True)
+        print(f'Saved five report figures and three tables in {RESULTS}', flush=True)
     else:
         print(f'Saved {FIGURES / "rts_horizon_price_differences.pdf"} and PNG preview', flush=True)
 

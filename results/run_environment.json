@@ -1,0 +1,8 @@
+{
+  "python": "3.14.6",
+  "platform": "macOS-15.7.4-arm64-arm-64bit-Mach-O",
+  "pyomo": "6.10.1",
+  "gurobi": "Gurobi Optimizer version 13.0.3 (gurobipy shim)",
+  "wall_seconds": 315.0513302499894,
+  "scope": "loc"
+}

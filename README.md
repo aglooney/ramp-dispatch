@@ -1,6 +1,6 @@
 # Final-report reproducibility package
 
-Reproduces the four figures and two tables retained in the 15.S09 final report
+Reproduces the five figures and three tables retained in the 15.S09 final report
 on ramp products and look-ahead dispatch. All optimization models are built in
 **Pyomo** and solved by the **Gurobi Optimizer command-line executable**. The
 package neither imports nor requires `gurobipy`.
@@ -20,9 +20,8 @@ python reproduce.py
 ```
 
 This solves the report experiments and writes every figure, table, and its
-backing data under `results/`. Generated outputs are ignored by Git; the
-repository keeps only `results/.gitkeep` to preserve the output directory.
-After running the experiments locally, redraw saved results without a solver:
+backing data under `results/`. The results used in the report are stored in
+`results/`, so the figures and tables can be redrawn without a solver:
 
 ```sh
 python plot_results.py
@@ -53,15 +52,17 @@ present. Run `python reproduce.py` to generate the complete results locally.
 
 | Report exhibit | Settings and backing data | Generated artifact |
 |---|---|---|
+| Figure 1: reversal demonstration | Same Pyomo-solved toy as Table 1; `reversal_data.json` | `figures/reversal_demonstration.pdf` |
 | Table 1: reversal feasibility | Two toy trajectories; `table_1_reversals.csv`, `reversal_data.json` | `table_1_reversals.tex` |
-| Figure 1: feasible current outputs | 16:55, common inherited output, ramps x0.95, 2% box; `feasible_region_*.csv` and settings JSON | `figures/feasible_region.pdf` |
-| Figure 2: rolling dispatch | 72 five-minute clearings, ramps x0.95, 2% box; `rts_10min_ramp0.95_error2/dispatch.csv` | `figures/dispatch_combined.pdf` |
-| Table 2: aggregate ex-post LOC | Eight settings below; each run's dispatch, product prices, and generator LOC; `table_2_loc.csv` | `table_2_loc.tex` |
-| Figure 3: horizon sensitivity | Ramps x0.85, zero uncertainty, 5/15/30/45/60 minutes; `horizon_price_differences.csv` and corresponding runs | `figures/rts_horizon_price_differences.pdf` |
-| Appendix reversal figure | Same Pyomo-solved toy as Table 1; `reversal_data.json` | `figures/reversal_demonstration.pdf` |
+| Figure 2: feasible current outputs | 16:55, common inherited output, ramps x0.95, 2% box; `feasible_region_*.csv` and settings JSON | `figures/feasible_region.pdf` |
+| Figure 3: rolling dispatch | 72 five-minute clearings, ramps x0.95, 2% box; `rts_10min_ramp0.95_error2/dispatch.csv` | `figures/dispatch_combined.pdf` |
+| Figure 4: energy and capability prices | Same run; `rts_10min_ramp0.95_error2/dispatch.csv` and `product_prices.csv` | `figures/rts_prices.pdf` |
+| Table 2: six-hour cost and payments | Same run, summed over units and clearings; `table_payments.csv` | `table_payments.tex` |
+| Table 3: aggregate ex-post LOC | Seven settings below; each run's dispatch, product prices, and generator LOC; `table_2_loc.csv` | `table_2_loc.tex` |
+| Figure 5: horizon sensitivity | Ramps x0.85, zero uncertainty, 5/15/30/45/60 minutes; `horizon_price_differences.csv` and corresponding runs | `figures/rts_horizon_price_differences.pdf` |
 
-Table 2 settings `(ramp multiplier, uncertainty percent)` are:
-`(0.90, 0.5)`, `(0.90, 1)`, `(0.92, 1)`, `(0.92, 2)`, `(0.95, 1)`,
+Table 3 settings `(ramp multiplier, uncertainty percent)` are:
+`(0.90, 1)`, `(0.92, 1)`, `(0.92, 2)`, `(0.95, 1)`,
 `(0.95, 2)`, `(1.25, 1)`, `(1.25, 3)`.
 
 The former August-2032 graphic and ten-generator parameter table are excluded.
@@ -131,7 +132,7 @@ complete 72-interval paths.
   intervals even at the final clearing of the 60-minute case.
 
 Each run writes its environment to `results/run_environment.json`. PDF figures,
-PNG previews, LaTeX tables, and CSV/JSON backing data are generated locally and
-are not tracked in the repository. Solver LP/JSON intermediates are temporary.
+PNG previews, LaTeX tables, and CSV/JSON backing data are stored under
+`results/`. Solver LP/JSON intermediates are temporary.
 
 AI assistance was used to implement, migrate, and check this package.
