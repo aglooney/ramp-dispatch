@@ -20,7 +20,9 @@ python reproduce.py
 ```
 
 This solves the report experiments and writes every figure, table, and its
-backing data under `results/`. To redraw already saved results without a solver:
+backing data under `results/`. Generated outputs are ignored by Git; the
+repository keeps only `results/.gitkeep` to preserve the output directory.
+After running the experiments locally, redraw saved results without a solver:
 
 ```sh
 python plot_results.py
@@ -29,7 +31,7 @@ python plot_results.py
 For a partial rerun, use `python reproduce.py --only toy`, `--only baseline`,
 `--only loc`, or `--only horizons`. `--only loc` includes the baseline feasible
 slice. Partial runs update data; run `plot_results.py` after all required data
-are present. Complete results are included in the repository.
+are present. Run `python reproduce.py` to generate the complete results locally.
 
 ## Report mapping
 
@@ -97,7 +99,7 @@ complete 72-interval paths.
   Migrating the original API-based runs to this Pyomo/CLI implementation
   preserved all 24 reported LOC values to the cent and dispatch to within
   `1.2e-8` MW. Four of 216 horizon-price differences changed (at most
-  $1.70/MWh); the included figure uses the regenerated results. The earlier
+  $1.70/MWh); the regenerated horizon figure reflects these changes. The earlier
   runs used Gurobi 13.0.3, while the checked CLI installation is 13.0.1.
 - Energy prices are balance duals divided by 5/60, in dollars/MWh, holding
   capability requirements fixed. Capability multipliers are dollars/MW per
@@ -109,8 +111,8 @@ complete 72-interval paths.
 - The proven equivalence is for two future intervals. The 20/30-minute curves
   compare operational prices and do not test full feasible-region equivalence.
 
-`results/run_environment.json` records the environment of the saved run. PNG
-previews are generated locally; the repository keeps PDF figures and CSV/JSON
-backing data. Solver LP/JSON intermediates are temporary.
+Each run writes its environment to `results/run_environment.json`. PDF figures,
+PNG previews, LaTeX tables, and CSV/JSON backing data are generated locally and
+are not tracked in the repository. Solver LP/JSON intermediates are temporary.
 
 AI assistance was used to implement, migrate, and check this package.
