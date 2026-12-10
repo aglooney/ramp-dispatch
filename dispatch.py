@@ -77,8 +77,8 @@ def current_model(data, previous, load):
 def product_dispatch(data, previous, load, error, kind='proposed'):
     """Endpoint-only, Zhang award-growth, or corrected ramp-product clearing.
 
-    'miso' is the upward-only RTS comparator. 'standard' includes both endpoint
-    directions for the deterministic toy. 'zhang' is used only in that toy.
+    'miso' and 'standard' use both endpoint directions. 'standard' labels the
+    deterministic toy comparator; 'zhang' is also used only in that toy.
     """
     model = current_model(data, previous, load)
     model.name = kind
@@ -86,12 +86,10 @@ def product_dispatch(data, previous, load, error, kind='proposed'):
     leads = [H] if kind in ('miso', 'standard') else list(range(1, H + 1))
     model.r_up = pyo.Var(model.G, leads, domain=pyo.NonNegativeReals)
     model.column_order += list(model.r_up.values())
-    if kind != 'miso':
-        model.r_down = pyo.Var(model.G, leads, domain=pyo.NonNegativeReals)
-        model.column_order += list(model.r_down.values())
-    directions = [('up', model.r_up, data['ramp_up'], 1)]
-    if kind != 'miso':
-        directions.append(('down', model.r_down, data['ramp_down'], -1))
+    model.r_down = pyo.Var(model.G, leads, domain=pyo.NonNegativeReals)
+    model.column_order += list(model.r_down.values())
+    directions = [('up', model.r_up, data['ramp_up'], 1),
+                  ('down', model.r_down, data['ramp_down'], -1)]
     for g in model.G:
         for tau in leads:
             for direction, awards, ramps, sign in directions:

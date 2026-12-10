@@ -78,8 +78,8 @@ Table 3 settings `(ramp multiplier, uncertainty percent)` are:
 
 The optimization formulations are:
 
-1. Standard endpoint ramp product, with both directions in the toy and an
-   upward-only MISO-style comparator in the RTS study.
+1. Standard endpoint ramp product, with both upward and downward capability
+   in the toy and the MISO-style RTS comparator.
 2. Zhang's nested-award growth constraints, used in the toy comparison.
 3. The proposed product with directional endpoints, adjacent-transition
    deliverability, and terminal-range requirements for positive uncertainty.
