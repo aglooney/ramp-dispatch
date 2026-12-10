@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import tempfile
 
-# Keep caches out of the reproducibility package.
 os.environ.setdefault('MPLCONFIGDIR', str(Path(tempfile.gettempdir()) / 'ramp_dispatch_matplotlib'))
 import matplotlib
 matplotlib.use('Agg')

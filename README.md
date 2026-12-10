@@ -80,12 +80,11 @@ The optimization formulations are:
 
 1. Standard endpoint ramp product, with both upward and downward capability
    in the toy and the MISO-style RTS comparator.
-2. Zhang's nested-award growth constraints, used in the toy comparison.
-3. The proposed product with directional endpoints, adjacent-transition
+2. The proposed product with directional endpoints, adjacent-transition
    deliverability, and terminal-range requirements for positive uncertainty.
-4. LAED with a causal low/high scenario tree. Shared observed histories share
-   dispatch decisions. Zero uncertainty produces a deterministic path.
-5. A price-taking supplier LP maximizing whole-period profit for ex-post LOC.
+3. LAED with a causal low/high scenario tree. Shared observed histories share
+   dispatch decisions.
+4. A price-taking supplier LP maximizing whole-period profit for ex-post LOC.
 
 The product clearings minimize current production cost. LAED minimizes current
 plus worst-case cumulative future cost. Costs use linear epigraphs of convex
@@ -104,7 +103,7 @@ complete 72-interval paths.
   These are protection bounds, not sampled errors or calibrated confidence
   intervals. Realized demand follows the forecast centers.
 - Only current dispatch is implemented. Each method then inherits its own
-  output. The feasible-region illustration instead shares one inherited state.
+  output as a closed-loop system.
 - Figure 2 is an affine slice through three full dispatch vectors. The other
   generator outputs follow the saved plane, rather than varying freely.
 - Gurobi dual simplex (`Method=1`), one thread, feasibility and optimality
@@ -113,27 +112,14 @@ complete 72-interval paths.
   zero-uncertainty range rows are omitted.
 - Economic prices are read before locking the primary objective and applying
   the common seeded linear tie-break (NumPy seed 20261130). LP dual prices can
-  be nonunique; no uniqueness or monotonic horizon-price trend is claimed.
-  If the secondary solve reports infeasibility at the cost lock, the identical
-  LP is retried with `Presolve=0` and `FeasibilityTol=1e-7`. This handles numerical
-  failures observed in the 45/60-minute cases; model constraints and primary
-  prices are unchanged. Retry hours are recorded in each run's settings JSON,
-  and returned dispatches must still satisfy the `1e-6` MW physical checks.
+  be nonunique.
 - Energy prices are balance duals divided by 5/60, in dollars/MWh, holding
   capability requirements fixed. Capability multipliers are dollars/MW per
   clearing. Actual revenue includes energy and credited capability payments.
 - Ex-post LOC is best whole-period self-scheduling profit minus actual profit,
   at fixed market prices and with identical supplier capacity/ramp/initial
   conditions. A deviation may earn the same locally feasible capability
-  payments. LAED receives energy-only payments. No ex-ante experiments are run.
-- The proven equivalence is for two future intervals. The horizon curves
-  compare operational prices and do not test full feasible-region equivalence.
-  The enhanced product imposes its endpoint and adjacent-transition constraints
-  throughout each horizon. The saved demand tail supplies all 12 future
-  intervals even at the final clearing of the 60-minute case.
-- The horizon runs also check all 360 proposed current decisions by fixing them
-  in an explicit physical LAED model with zero objective. This tests the chosen
-  decisions, not equality of the full feasible regions.
+  payments. LAED receives energy-only payments.
 - Timing uses five 72-clearing repetitions after one warm-up per method, with
   sequential execution and randomized method order (seed 20261207). Primary
   time is Gurobi's own `Runtime`, including presolve but excluding model building,
@@ -145,5 +131,3 @@ complete 72-interval paths.
 Each run writes its environment to `results/run_environment.json`. PDF figures,
 PNG previews, LaTeX tables, and CSV/JSON backing data are stored under
 `results/`. Solver LP/JSON intermediates are temporary.
-
-AI assistance was used to implement, migrate, and check this package.

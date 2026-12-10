@@ -14,9 +14,6 @@ DT = 5 / 60
 def solve(model, *, dual_reductions=1, allow_infeasible=False,
           presolve=None, feasibility_tolerance=1e-8):
     """Write a Pyomo LP and import gurobi_cl primal/dual JSON results.
-
-    The explicit CLI avoids Pyomo's automatic choice of the Gurobi Python API.
-    JSONSolDetail=1 retains every primal value and constraint multiplier.
     """
     executable = shutil.which('gurobi_cl')
     if executable is None:
