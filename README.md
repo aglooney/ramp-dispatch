@@ -20,8 +20,9 @@ python reproduce.py
 ```
 
 This solves the report experiments and writes every figure, table, and its
-backing data under `results/`. The results used in the report are stored in
-`results/`, so the figures and tables can be redrawn without a solver:
+backing data under `results/`. Generated results are ignored by Git and are not
+distributed with the source. The small fixed input dataset is in `data/`.
+After the first run, figures and tables can be redrawn without a solver:
 
 ```sh
 python plot_results.py
@@ -44,7 +45,7 @@ python plot_results.py --only horizons
 ```
 
 Other partial reruns are `python reproduce.py --only toy`, `--only baseline`,
-and `--only loc`. `--only loc` includes the baseline feasible slice. These
+`--only loc`, and `--only timing`. `--only loc` includes the baseline feasible slice. These
 partial runs update data; run `plot_results.py` after all required data are
 present. Run `python reproduce.py` to generate the complete results locally.
 
@@ -60,19 +61,19 @@ present. Run `python reproduce.py` to generate the complete results locally.
 | Table 2: six-hour cost and payments | Same run, summed over units and clearings; `table_payments.csv` | `table_payments.tex` |
 | Table 3: aggregate ex-post LOC | Seven settings below; each run's dispatch, product prices, and generator LOC; `table_2_loc.csv` | `table_2_loc.tex` |
 | Figure 5: horizon sensitivity | Ramps x0.85, zero uncertainty, 5/15/30/45/60 minutes; `horizon_price_differences.csv` and corresponding runs | `figures/rts_horizon_price_differences.pdf` |
+| Solver-time paragraph | Baseline, one warm-up per method, five repetitions of 72 clearings; `timing_clearings.csv` | `timing_summary.csv` |
+| Longer-horizon feasibility statement | Fix each proposed current dispatch and solve an explicit deterministic LAED feasibility LP | Each horizon's `physical_continuations.csv` |
 
 Table 3 settings `(ramp multiplier, uncertainty percent)` are:
 `(0.90, 1)`, `(0.92, 1)`, `(0.92, 2)`, `(0.95, 1)`,
 `(0.95, 2)`, `(1.25, 1)`, `(1.25, 3)`.
-
-The former August-2032 graphic and ten-generator parameter table are excluded.
 
 ## Three source files
 
 - `dispatch.py`: Pyomo formulations, Gurobi CLI interface, clearing prices,
   common dispatch tie-break, and the supplier self-scheduling LP.
 - `reproduce.py`: the exact report settings, rolling runs, LOC calculations,
-  common-state feasible slice, and toy classifications.
+  common-state feasible slice, toy classifications, continuation checks, and timing.
 - `plot_results.py`: plots and LaTeX tables from saved results.
 
 The optimization formulations are:
@@ -104,7 +105,7 @@ complete 72-interval paths.
   intervals. Realized demand follows the forecast centers.
 - Only current dispatch is implemented. Each method then inherits its own
   output. The feasible-region illustration instead shares one inherited state.
-- Figure 1 is an affine slice through three full dispatch vectors. The other
+- Figure 2 is an affine slice through three full dispatch vectors. The other
   generator outputs follow the saved plane, rather than varying freely.
 - Gurobi dual simplex (`Method=1`), one thread, feasibility and optimality
   tolerances `1e-8`. The positive-uncertainty experiments use `DualReductions=1`;
@@ -130,6 +131,16 @@ complete 72-interval paths.
   The enhanced product imposes its endpoint and adjacent-transition constraints
   throughout each horizon. The saved demand tail supplies all 12 future
   intervals even at the final clearing of the 60-minute case.
+- The horizon runs also check all 360 proposed current decisions by fixing them
+  in an explicit physical LAED model with zero objective. This tests the chosen
+  decisions, not equality of the full feasible regions.
+- Timing uses five 72-clearing repetitions after one warm-up per method, with
+  sequential execution and randomized method order (seed 20261207). Primary
+  time is Gurobi's own `Runtime`, including presolve but excluding model building,
+  process startup, file transfer, and the secondary tie-break solve. Complete
+  clearing time includes those operations. Timings depend on hardware and load;
+  the report's 0.31/0.51/1.86 ms are measurements on its Apple M4, not constants
+  that a rerun is expected to match exactly.
 
 Each run writes its environment to `results/run_environment.json`. PDF figures,
 PNG previews, LaTeX tables, and CSV/JSON backing data are stored under

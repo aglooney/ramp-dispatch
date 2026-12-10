@@ -49,6 +49,7 @@ def solve(model, *, dual_reductions=1, allow_infeasible=False,
         for constraint in result['Constrs']:
             model.dual[symbols.getObject(constraint['ConstrName'])] = constraint['Pi']
         model.optimum = result['SolutionInfo']['ObjVal']
+        model.solver_seconds = result['SolutionInfo']['Runtime']
     return True
 
 
@@ -193,6 +194,7 @@ def build_dispatch(method, data, previous, load, error):
 def clear(model, *, dual_reductions=1):
     """Economic solve, prices, then the report's common dispatch tie-break."""
     solve(model, dual_reductions=dual_reductions)
+    model.primary_solver_seconds = model.solver_seconds
     energy = model.dual[model.balance] / DT
     prices = {key: model.dual[row] for key, row in model.products.items()}
     model.rows.add(model.objective.expr == model.optimum)

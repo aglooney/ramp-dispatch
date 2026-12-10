@@ -1,4 +1,4 @@
-"""Reproduce only the four figures and two tables retained in the final report."""
+"""Reproduce the final report's five figures, three tables, and solve timings."""
 import argparse
 import json
 from pathlib import Path
@@ -36,7 +36,7 @@ def rolling(minutes, ramp, uncertainty, methods=METHODS):
     data, demand = inputs(ramp)
     run = RESULTS / f'rts_{minutes}min_ramp{ramp:g}_error{uncertainty:g}'
     run.mkdir(parents=True, exist_ok=True)
-    rows, price_rows, summaries = [], [], []
+    rows, price_rows, summaries, continuations = [], [], [], []
     # The final report used the usual presolve for the robust LOC runs and
     # disabled dual reductions for the deterministic horizon-price study.
     reductions = 1 if uncertainty else 0
@@ -58,6 +58,14 @@ def rolling(minutes, ramp, uncertainty, methods=METHODS):
             if violation > 1e-6:
                 raise RuntimeError(f'{run.name}, {method}, interval {k}: physical violation {violation}')
             max_violation = max(max_violation, float(violation))
+            if method == 'proposed' and uncertainty == 0:
+                # Check explicit future generation, independently of the product constraints.
+                physical = build_dispatch('laed', data, previous, forecast, error)
+                for g, p in physical.current.items():
+                    p.fix(output[g], skip_validation=True)
+                physical.objective.set_value(0)
+                feasible = solve(physical, dual_reductions=0, allow_infeasible=True)
+                continuations.append(dict(hour=15 + k / 12, physical_continuation=feasible))
             costs = np.array([DT * max(s * output[g] + b for s, b in lines)
                               for g, lines in enumerate(data['cost_lines'])])
             for g, unit in enumerate(data['names']):
@@ -75,6 +83,10 @@ def rolling(minutes, ramp, uncertainty, methods=METHODS):
     products = pd.DataFrame(price_rows)
     dispatch.to_csv(run / 'dispatch.csv', index=False)
     products.to_csv(run / 'product_prices.csv', index=False)
+    if continuations:
+        pd.DataFrame(continuations).to_csv(run / 'physical_continuations.csv', index=False)
+        print(f'{run.name}: {sum(c["physical_continuation"] for c in continuations)}/72 '
+              'proposed dispatches admit a full-horizon physical continuation', flush=True)
     (run / 'settings.json').write_text(json.dumps(dict(look_ahead_minutes=minutes,
         ramp_multiplier=ramp, uncertainty_percent=uncertainty, dual_reductions=reductions,
         completed=summaries), indent=2) + '\n')
@@ -174,9 +186,39 @@ def toy():
     print('Toy reversal classifications solved with all four Pyomo models', flush=True)
 
 
+def benchmark():
+    """Five repetitions of the report's 72-clearing baseline, after one warm-up."""
+    data, demand = inputs(.95)
+    for method in METHODS:
+        clear(build_dispatch(method, data, data['initial'], demand[:3],
+                             .02 * demand[2] * np.sqrt(np.arange(1, 3) / 2)))
+    rows = []
+    rng = np.random.default_rng(20261207)
+    for repetition in range(1, 6):
+        previous = {m: np.array(data['initial']) for m in METHODS}
+        for k in range(72):
+            error = .02 * demand[k + 2] * np.sqrt(np.arange(1, 3) / 2)
+            for method in rng.permutation(METHODS):
+                start = time.perf_counter()
+                model = build_dispatch(method, data, previous[method], demand[k:k + 3], error)
+                previous[method], energy, _, _ = clear(model)
+                elapsed = time.perf_counter() - start
+                rows.append(dict(repetition=repetition, method=method, hour=15 + k / 12,
+                    primary_solver_ms=1000 * model.primary_solver_seconds,
+                    complete_clearing_ms=1000 * elapsed, energy_price_per_mwh=energy))
+        print(f'Timing: completed repetition {repetition}/5', flush=True)
+    frame = pd.DataFrame(rows)
+    frame.to_csv(RESULTS / 'timing_clearings.csv', index=False)
+    summary = frame.groupby('method').agg(samples=('primary_solver_ms', 'size'),
+        mean_primary_solver_ms=('primary_solver_ms', 'mean'),
+        mean_complete_clearing_ms=('complete_clearing_ms', 'mean')).loc[METHODS]
+    summary.to_csv(RESULTS / 'timing_summary.csv')
+    print(summary.to_string(), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--only', choices=['all', 'toy', 'baseline', 'loc', 'horizons'], default='all')
+    parser.add_argument('--only', choices=['all', 'toy', 'baseline', 'loc', 'horizons', 'timing'], default='all')
     args = parser.parse_args()
     RESULTS.mkdir(exist_ok=True)
     started = time.perf_counter()
@@ -206,6 +248,8 @@ def main():
                     proposed_price=row.proposed, laed_price=row.laed,
                     price_difference_per_mwh=row.laed - row.proposed))
         pd.DataFrame(prices).to_csv(RESULTS / 'horizon_price_differences.csv', index=False)
+    if args.only in ['all', 'timing']:
+        benchmark()
     (RESULTS / 'run_environment.json').write_text(json.dumps(dict(python=platform.python_version(),
         platform=platform.platform(), pyomo=pyo.__version__ if hasattr(pyo, '__version__') else __import__('pyomo').__version__,
         gurobi=subprocess.check_output(['gurobi_cl', '--version'], text=True).splitlines()[0],
